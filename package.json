@@ -1,21 +1,23 @@
 {
   "name": "dsh-arc-hub",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "ArcDream Hub bridge: encrypted Hela persona, hub status/mode tools, open directory, anchor prompt.",
+  "description": "弧梦中枢（旧版兼容入口）DSH 插件：自动接入 XINHU 数字中枢 1.0.5+，保留 arc_hub_* 工具；中英双语设置页，与数字中枢 / 互通桥 / 通用聊天插件互通；零配置。",
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg",
-    "./client": "./client.js"
+    "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
+    "client.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
-    "client.js"
+    "README.md",
+    "README.en.md"
   ],
   "dsh": {
     "bundle": {
@@ -25,6 +27,7 @@
       "platform": "web",
       "immediately": true,
       "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-settings"
       ]
     }

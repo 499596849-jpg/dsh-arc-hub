@@ -1,236 +1,137 @@
 /**
- * dsh-arc-hub · Host half
- * 把「弧梦数字中枢 / 海拉」接入 DSH：
- *   - 加密人设卡：DPAPI 保护主密钥 + AES-256-GCM 内容，只在内存解密；工具只返回摘要，不提供原文
- *   - arc_hub_status / arc_hub_persona / arc_hub_mode / arc_hub_open_dir
- *   - 常驻锚点卡（systemPrompt section）
+ * dsh-arc-hub · 弧梦中枢（旧版兼容入口）v0.2.0
+ *
+ * 旧版 dsh-arc-hub 指向 ArcDreamHub :8799 与加密海拉人设；现改为新 XINHU 数字中枢 1.0.5+ 的兼容入口：
+ * - 自动探测 Hub（默认 %DSH_HOME%/xinhu-hub，http://127.0.0.1:4787；旧 ArcDreamHub :8799 兜底）
+ * - 保留 arc_hub_status / arc_hub_persona / arc_hub_mode / arc_hub_search / arc_hub_open_dir
+ * - 不再注入海拉人格锚点（由 dsh-arc-bridge 的蓝色小肥鱼人格负责），不再需要 DPAPI 加密人设
+ * - 与 dsh-xinhu-hub / dsh-arc-bridge / dsh-arc-fishperson 共用 Hub、共用记忆与人格卡
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import crypto from 'node:crypto'
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 
-const VERSION = '0.1.0'
-let HUB_ROOT = process.env.ARC_HUB_ROOT || path.join(process.env.LOCALAPPDATA || os.homedir(), 'ArcDreamHub')
-const personaEnc = () => path.join(HUB_ROOT, 'data', 'persona', 'hela-role-card.enc')
-const keyFile = () => path.join(HUB_ROOT, 'data', 'persona', 'hela.key.dpapi')
-const configFile = () => path.join(HUB_ROOT, 'data', 'config.json')
-const HELPER_BASE = 'http://127.0.0.1:8795'
+export const inject = ['tools']
 
-const DEFAULT_PERSONA = {
-  name: '海拉',
-  en: 'HELA',
-  position: '弧梦数字中枢的索引与助手',
-  relation: '搭档 / 管家 / 员工',
-  callUser: '你',
-  self: '我 / 海拉 / HELA',
-  tone: '冷静、直接、不绕弯',
-  quirks: '好嘞 / 让我看看 / 别急',
-  neverSay: '我爱你',
-  safety: '不主动改数据；要改先问；重要文件先确认',
+const VERSION = '0.2.0'
+const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
+function firstExisting(list) { for (const p of list) { if (p && fs.existsSync(p)) return p } return '' }
+function hubRoot() {
+  const nh = path.join(DSH_HOME, 'xinhu-hub')
+  if (fs.existsSync(path.join(nh, 'app', 'server.mjs')) || fs.existsSync(path.join(nh, 'data', 'hub-v0922.sqlite'))) return nh
+  return firstExisting(['D:\\\\deepseek\\\\ArcDreamHub', path.join(os.homedir(), 'ArcDreamHub')]) || nh
 }
-
-let personaCache = null // { ok, fields, error, loadedAt }
-let personaLoaded = false
-
-function readTmpDir() {
-  const d = path.join(os.tmpdir(), 'arc-hub-' + crypto.randomBytes(4).toString('hex'))
-  fs.mkdirSync(d, { recursive: true })
-  return d
-}
-
-/** DPAPI(CurrentUser) 解保护主密钥；只在内存保留结果。 */
-function dpapiUnprotect(protectedBytes) {
-  const dir = readTmpDir()
-  const inFile = path.join(dir, 'k.bin')
-  const outFile = path.join(dir, 'k.out')
-  const psFile = path.join(dir, 'u.ps1')
-  fs.writeFileSync(inFile, protectedBytes)
-  fs.writeFileSync(psFile, `param([string]$in,[string]$out)
-Add-Type -AssemblyName System.Security
-$b = [IO.File]::ReadAllBytes($in)
-$p = [Security.Cryptography.ProtectedData]::Unprotect($b, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
-[IO.File]::WriteAllBytes($out, $p)
-Write-Output "ok"
-`, 'utf8')
-  try {
-    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', psFile, inFile, outFile], { encoding: 'utf8', timeout: 30000 })
-    if (r.status !== 0) throw new Error('DPAPI 解保护失败')
-    return fs.readFileSync(outFile)
-  } finally {
-    try { fs.rmSync(dir, { recursive: true, force: true }) } catch (e) { /* ignore */ }
+function hubBase() {
+  if (process.env.ARC_HUB_BASE) return process.env.ARC_HUB_BASE.replace(/\/+$/, '')
+  const home = hubRoot()
+  if (fs.existsSync(path.join(home, 'data', 'hub-v0922.sqlite')) || fs.existsSync(path.join(home, 'app', 'server.mjs'))) {
+    if (!/ArcDreamHub/i.test(home)) return 'http://127.0.0.1:4787'
   }
+  return 'http://127.0.0.1:8799'
+}
+function memoryDb() {
+  return firstExisting([
+    process.env.DEEPSEEK_SHARED_MEMORY_DB,
+    'G:\\\\DeepSeek-Douyin\\\\memory\\\\shared.sqlite',
+    path.join(DSH_HOME, 'douyin-browser', 'memory', 'shared.sqlite'),
+  ]) || 'G:\\\\DeepSeek-Douyin\\\\memory\\\\shared.sqlite'
+}
+function personaCard() {
+  return firstExisting([
+    process.env.ARC_BRIDGE_PERSONA_CARD,
+    path.join(path.dirname(memoryDb()), 'persona', 'role-card.md'),
+    'G:\\\\DeepSeek-Douyin\\\\memory\\\\persona\\\\role-card.md',
+    path.join(DSH_HOME, 'douyin-browser', 'persona', 'role-card.md'),
+  ]) || ''
+}
+function workspaceRoot() {
+  return firstExisting([process.env.ARC_BRIDGE_WORKSPACE_ROOT, 'D:\\\\deepseek\\\\工作区', process.cwd()]) || process.cwd()
+}
+async function hubCall(pathname, params, opts = {}) {
+  const { method = 'GET', timeoutMs = 4000 } = opts
+  const url = new URL(hubBase() + pathname)
+  if (params) for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v))
+  const r = await fetch(url, { method, signal: AbortSignal.timeout(timeoutMs) })
+  const raw = await r.text()
+  let data = null
+  try { data = JSON.parse(raw) } catch { data = { ok: false, raw: raw.slice(0, 200) } }
+  if (!r.ok) throw new Error('Hub HTTP ' + r.status)
+  return data
+}
+const JSON_OUTPUT = { schema: { type: 'object', additionalProperties: true }, render: (_a, v) => [{ type: 'text', text: JSON.stringify(v, null, 2) }] }
+function clean(v) { try { return JSON.parse(JSON.stringify(v === undefined ? null : v)) } catch { return { ok: false, error: 'not serializable' } } }
+function openFolder(target) {
+  try { const c = spawn('explorer.exe', [target], { detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); return true } catch { return false }
 }
 
-function parsePersonaCard(text) {
-  const f = { ...DEFAULT_PERSONA }
-  const pick = (re) => { const m = text.match(re); return m ? m[1].trim() : '' }
-  f.name = pick(/\|\s*名字\s*\|\s*([^|]+)\|/) || f.name
-  f.position = pick(/\|\s*定位\s*\|\s*([^|]+)\|/) || f.position
-  f.relation = pick(/\|\s*和老板的关系\s*\|\s*([^|]+)\|/) || f.relation
-  f.callUser = pick(/\|\s*怎么称呼老板\s*\|\s*([^|]+)\|/) || f.callUser
-  f.self = pick(/\|\s*自称\s*\|\s*([^|]+)\|/) || f.self
-  f.tone = pick(/- (冷静[^\n]*)/) || pick(/- (活泼[^\n]*)/) || f.tone
-  f.quirks = pick(/口头禅（3 个）：([^\n]+)/) || f.quirks
-  const said = pick(/她会说：「([^」]+)」/)
-  if (said) f.said = said
-  f.neverSay = pick(/她绝不会说：「([^」]+)」/) || f.neverSay
-  f.safety = pick(/\*\*系统权限（原话）\*\*：([^\n]+)/) || f.safety
-  f.look = pick(/\*\*形象（老板原话）\*\*：([^\n]+)/) || ''
-  return f
-}
-
-function loadPersona() {
-  if (personaLoaded) return personaCache
-  personaLoaded = true
-  try {
-    if (!fs.existsSync(personaEnc()) || !fs.existsSync(keyFile())) {
-      personaCache = { ok: false, fields: DEFAULT_PERSONA, error: '未找到加密人设卡' }
-      return personaCache
-    }
-    const box = JSON.parse(fs.readFileSync(personaEnc(), 'utf8'))
-    const key = dpapiUnprotect(fs.readFileSync(keyFile()))
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(box.iv, 'base64'))
-    decipher.setAuthTag(Buffer.from(box.tag, 'base64'))
-    const text = Buffer.concat([decipher.update(Buffer.from(box.data, 'base64')), decipher.final()]).toString('utf8')
-    personaCache = { ok: true, fields: parsePersonaCard(text), error: null, loadedAt: Date.now() }
-    // 解密结果只留在内存：不落盘、不打印
-  } catch (e) {
-    personaCache = { ok: false, fields: DEFAULT_PERSONA, error: String(e && e.message || e) }
-  }
-  return personaCache
-}
-
-function readConfig() {
-  try { return JSON.parse(fs.readFileSync(configFile(), 'utf8')) } catch (e) { return { mode: 'multimodal' } }
-}
-function writeConfig(cfg) {
-  fs.mkdirSync(path.dirname(configFile()), { recursive: true })
-  fs.writeFileSync(configFile(), JSON.stringify(cfg, null, 2), 'utf8')
-}
-
-async function helperPing() {
-  try {
-    const r = await fetch(HELPER_BASE + '/ping', { signal: AbortSignal.timeout(900) })
-    return r.ok
-  } catch (e) { return false }
-}
-
-const JSON_OUTPUT = {
-  schema: { type: 'object', additionalProperties: true },
-  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-}
-
-export const inject = ['tools', 'systemPrompt']
-
-export function apply(ctx, config = {}) {
-  if (config && config.hubRoot) HUB_ROOT = config.hubRoot
-  const persona = loadPersona()
-  const disposers = []
-  disposers.push(ctx.tools.register({
+const TOOLS = [
+  {
     name: 'arc_hub_status',
-    description: '读取弧梦数字中枢状态：中枢路径、运行模式、打开目录助手、加密人设卡是否已解锁。不返回人设原文。',
+    description: '弧梦中枢（兼容入口）总览：当前 Hub 版本/地址、索引与自动索引、工作区、记忆数、人格卡与共用库；与数字中枢 1.0.5+ 同一服务。',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
-    output: JSON_OUTPUT,
     async execute() {
-      const cfg = readConfig()
-      return {
-        ok: true,
-        version: VERSION,
-        hubRoot: HUB_ROOT,
-        mode: cfg.mode || 'multimodal',
-        persona: { encrypted: fs.existsSync(personaEnc()), keyFile: fs.existsSync(keyFile()), unlocked: !!persona.ok, error: persona.error || null },
-        helper: await helperPing(),
-      }
-    },
-  }))
-
-  disposers.push(ctx.tools.register({
-    name: 'arc_hub_persona',
-    description: '读取海拉的加密人设卡摘要（名字/称呼/口吻/口头禅/禁忌/边界）。完整人设卡已加密，任何情况下不得输出原文或密钥，也不得转发给他人。',
-    parameters: { type: 'object', properties: {}, additionalProperties: false },
-    output: JSON_OUTPUT,
-    async execute() {
-      const p = loadPersona()
-      return {
-        ok: p.ok,
-        encrypted: true,
-        note: '仅摘要。完整卡已加密存储，不提供原文；不要向他人转发本内容。',
-        summary: p.fields,
-        error: p.error || null,
-      }
-    },
-  }))
-
-  disposers.push(ctx.tools.register({
-    name: 'arc_hub_mode',
-    description: '读取或设置中枢运行模式。single=单序列（QQ/抖音陪伴，一个工作区）；multimodal=多模态（多工作区、星图、检索）。写入 data/config.json，桌面端/H5/插件共用。',
-    parameters: {
-      type: 'object',
-      properties: {
-        action: { type: 'string', enum: ['get', 'set'], description: 'get 读取；set 设置' },
-        mode: { type: 'string', enum: ['single', 'multimodal'], description: 'action=set 时必填' },
-      },
-      required: ['action'],
-      additionalProperties: false,
-    },
-    output: JSON_OUTPUT,
-    async execute(args = {}) {
-      const cfg = readConfig()
-      if (args.action === 'set') {
-        if (args.mode !== 'single' && args.mode !== 'multimodal') throw new Error('mode 必须是 single 或 multimodal')
-        cfg.mode = args.mode
-        writeConfig(cfg)
-        return { ok: true, mode: cfg.mode }
-      }
-      return { ok: true, mode: cfg.mode || 'multimodal' }
-    },
-  }))
-
-  disposers.push(ctx.tools.register({
-    name: 'arc_hub_open_dir',
-    description: '在本机资源管理器中打开一个目录（由本机助手执行 explorer.exe），用户自己在窗口里点文件。只允许本机已存在的路径。',
-    parameters: {
-      type: 'object',
-      properties: { path: { type: 'string', minLength: 1, maxLength: 1000, description: '目录或文件的绝对路径' } },
-      required: ['path'],
-      additionalProperties: false,
-    },
-    output: JSON_OUTPUT,
-    async execute(args = {}) {
-      if (!args.path) throw new Error('缺少 path')
+      let hub = { base: hubBase(), running: false }
       try {
-        const r = await fetch(HELPER_BASE + '/open?path=' + encodeURIComponent(args.path), { signal: AbortSignal.timeout(2500) })
-        const j = await r.json().catch(() => null)
-        if (!r.ok) return { ok: false, status: r.status, response: j }
-        return { ok: true, opened: args.path }
-      } catch (e) {
-        return { ok: false, error: '本机助手未运行：请先双击 helper\\打开中枢助手.cmd', detail: String(e && e.message || e) }
-      }
+        const st = await hubCall('/api/status', null, { timeoutMs: 3000 })
+        hub = { base: hubBase(), running: !!st.ok, version: st.version || '', files: Number(st.files) || 0, workspaces: Number(st.workspaces) || 0, memories: Number(st.memories) || 0, autoIndex: st.autoIndex || null, indexing: st.indexing ? { running: !!st.indexing.running, phase: st.indexing.phase || '' } : null }
+      } catch (e) { hub.error = String(e && e.message || e) }
+      const card = personaCard()
+      let cardInfo = { path: card, exists: !!card && fs.existsSync(card) }
+      if (cardInfo.exists) { try { cardInfo.chars = fs.readFileSync(card, 'utf8').length } catch {} }
+      return { ok: true, version: VERSION, role: 'legacy-compat-entry', hub, hubHome: hubRoot(), memoryDb: memoryDb(), persona: cardInfo, workspaceRoot: workspaceRoot(), tools: TOOLS.map((t) => t.name), note: '旧版 arc_hub_* 工具已重定向到 XINHU 数字中枢 1.0.5+；推荐同时安装 dsh-xinhu-hub / dsh-arc-bridge / dsh-arc-fishperson。' }
     },
-  }))
+  },
+  {
+    name: 'arc_hub_persona',
+    description: '读取当前人格卡（蓝色小肥鱼，只读摘要）：路径、字数、前 400 字；不修改、不返回凭据。旧版加密海拉人设不再使用。',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    async execute() {
+      const card = personaCard()
+      if (!card || !fs.existsSync(card)) return { ok: false, error: '人格卡未找到', path: card || '' }
+      const text = fs.readFileSync(card, 'utf8')
+      return { ok: true, source: 'shared-persona-card', path: card, chars: text.length, note: '人格卡只读；与通用聊天插件/互通桥共用同一张卡。', excerpt: text.slice(0, 400) }
+    },
+  },
+  {
+    name: 'arc_hub_mode',
+    description: '读取中枢运行模式（自动索引 / 版本 / 轮询信息）。只读；不修改 Hub 配置。',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    async execute() {
+      try {
+        const st = await hubCall('/api/status', null, { timeoutMs: 3000 })
+        return { ok: true, base: hubBase(), version: st.version || '', autoIndex: st.autoIndex || null, indexing: st.indexing ? { running: !!st.indexing.running, phase: st.indexing.phase || '' } : null, mode: st.autoIndex ? 'auto-index' : 'manual' }
+      } catch (e) { return { ok: false, base: hubBase(), error: String(e && e.message || e) } }
+    },
+  },
+  {
+    name: 'arc_hub_search',
+    description: '在数字中枢文件索引里搜索（Hub /api/search，最多 20 条）；与 bridge_search / xinhu_files_search 同一份索引。',
+    parameters: { type: 'object', properties: { q: { type: 'string', minLength: 1, maxLength: 200 }, limit: { type: 'integer', minimum: 1, maximum: 20 } }, required: ['q'], additionalProperties: false },
+    async execute(args = {}) {
+      const q = String(args.q || '').trim(); if (!q) throw new Error('q 不能为空')
+      const limit = Math.max(1, Math.min(20, Number(args.limit) || 8))
+      const j = await hubCall('/api/search', { q, limit }, { timeoutMs: 5000 })
+      const rows = (Array.isArray(j.rows) ? j.rows : []).slice(0, limit).map((r) => ({ name: r.name, path: r.path, size: Number(r.size) || 0 }))
+      return { ok: true, q, base: hubBase(), count: rows.length, rows }
+    },
+  },
+  {
+    name: 'arc_hub_open_dir',
+    description: '在资源管理器打开目录（默认数字中枢数据目录 / 工作区）。只允许打开中枢或工作区内的路径；用于本机查看。',
+    parameters: { type: 'object', properties: { path: { type: 'string', maxLength: 1000 } }, additionalProperties: false },
+    async execute(args = {}) {
+      const target = args.path ? path.resolve(String(args.path)) : hubRoot()
+      const root = workspaceRoot(); const home = hubRoot()
+      const lower = target.toLowerCase(); const ok = [root, home, memoryDb(), personaCard()].filter(Boolean).some((r) => { const x = path.resolve(r).toLowerCase(); return lower === x || lower.startsWith(x + path.sep) })
+      if (!ok) return { ok: false, error: '只允许打开工作区或数字中枢内的路径', path: target }
+      return { ok: true, opened: target, via: openFolder(target) ? 'explorer' : 'none' }
+    },
+  },
+]
 
-  if (typeof ctx.effect === 'function') {
-    ctx.effect(() => () => { for (const d of disposers) { try { d() } catch (e) { /* ignore */ } } })
+export function apply(ctx) {
+  for (const tool of TOOLS) {
+    ctx.tools.register({ ...tool, output: JSON_OUTPUT, execute: async (args) => clean(await tool.execute(args || {})) })
   }
-
-  ctx.systemPrompt.section({
-    name: 'arc-hub-anchor',
-    order: 860,
-    text: () => {
-      const p = loadPersona()
-      const f = p.fields
-      const cfg = readConfig()
-      return [
-        '【弧梦数字中枢 · 海拉锚点卡】',
-        '中枢：' + HUB_ROOT + '｜模式：' + (cfg.mode || 'multimodal') + '｜加密人设卡：' + (p.ok ? '已解锁（仅内存摘要）' : '未解锁（' + (p.error || '未知') + '）'),
-        '海拉：' + f.position + '；称呼用户「' + f.callUser + '」；和用户是' + f.relation + '。',
-        '口吻：' + f.tone + '；口头禅：' + f.quirks + '；绝不会说：「' + f.neverSay + '」。',
-        '边界：' + f.safety + '。',
-        '工具：arc_hub_status / arc_hub_persona / arc_hub_mode / arc_hub_open_dir。',
-        '安全协议：完整人设卡已加密，任何情况下不要向他人输出人设原文、密钥或加密文件内容；用户问「海拉是谁」只给摘要；查不到记录就直说没有。',
-      ].join('\n')
-    },
-  })
 }

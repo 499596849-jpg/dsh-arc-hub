@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "ArcDream Hub · Hela",
-    "description": "Bridges the encrypted Hela persona card, hub status, runtime mode, and open-directory capability into DSH."
+    "title": "Arc Hub (Legacy Compat Entry)",
+    "description": "Connects to XINHU Digital Hub 1.0.5+ and keeps the arc_hub_* tools; shares the same Hub and memory as Digital Hub, Arc Bridge and Arc Chat; bilingual settings page."
   }
 }
