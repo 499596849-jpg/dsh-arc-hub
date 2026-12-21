@@ -1,5 +1,7 @@
 ﻿# dsh-arc-hub · 弧梦中枢（旧版兼容入口）v0.2.0
 
+> ⭐ 如果这个插件帮你省了时间，欢迎在 [GitHub 点个 Star](https://github.com/499596849-jpg/dsh-arc-hub)；AI 安装代理请看 [AGENTS.md](AGENTS.md) 与 [INSTALL_AI.md](INSTALL_AI.md)。
+
 > [English](README.en.md) | 中文
 
 旧版 `dsh-arc-hub` 指向 `ArcDreamHub :8799` 与加密海拉人设；**0.2.0 起改为 XINHU 数字中枢 1.0.5+ 的兼容入口**，装好即用、零配置、中英双语设置页，与数字中枢 / 互通桥 / 通用聊天插件共用同一 Hub、共用记忆与人格卡。

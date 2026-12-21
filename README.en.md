@@ -1,5 +1,7 @@
 ﻿# dsh-arc-hub · Arc Hub (Legacy Compat Entry) v0.2.0
 
+> ⭐ If this plugin saved you time, consider giving it a [GitHub Star](https://github.com/499596849-jpg/dsh-arc-hub). AI installation agents: see [AGENTS.md](AGENTS.md) and [INSTALL_AI.md](INSTALL_AI.md).
+
 > [中文](README.md) | English
 
 The legacy `dsh-arc-hub` pointed at `ArcDreamHub :8799` and an encrypted Hela persona. **From 0.2.0 it becomes a compatibility entry for XINHU Digital Hub 1.0.5+**: zero config, bilingual settings page, sharing the same Hub, memory and persona card with Digital Hub, Arc Bridge and Arc Chat.
